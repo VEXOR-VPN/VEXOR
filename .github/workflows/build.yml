@@ -1,0 +1,69 @@
+name: VEXOR
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,37 * * * *'
+  push:
+    paths: ['vexor.zip']
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q -o vexor.zip
+      - run: python3 collector/collect.py
+        env:
+          CHANNELS: ${{ secrets.CHANNELS }}
+      - name: Publish list
+        run: |
+          mkdir data && cp sub.txt data/ && cd data
+          git init -q -b data
+          git config user.name vexor-bot
+          git config user.email bot@users.noreply.github.com
+          git add sub.txt
+          git commit -q -m update
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+
+  build:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q -o vexor.zip
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Download Xray core
+        run: gh release download --repo 2dust/AndroidLibXrayLite --pattern libv2ray.aar --dir app/libs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Signing key
+        run: echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > app/release.p12
+      - run: gradle --no-daemon :app:assembleRelease
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+      - name: Release
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk VEXOR.apk
+          gh release create "v${{ github.run_number }}" VEXOR.apk --title "VEXOR 1.0.${{ github.run_number }}" --notes "VEXOR" --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  pages:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q -o vexor.zip
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - uses: actions/deploy-pages@v4
